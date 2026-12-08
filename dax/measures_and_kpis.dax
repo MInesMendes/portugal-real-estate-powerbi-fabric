@@ -1,0 +1,140 @@
+-- =============================================================================
+-- Real Estate Listings in Portugal — Semantic Model DAX Measures & KPIs
+-- Platform: Microsoft Fabric / Power BI
+-- Fact Table: 'F Listing' | Dimensions: 'D Date', 'D Location', 'D Feature',
+--             'D Type', 'D Construction', 'D Conservation'
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 1. Core Pricing & Volume Measures
+-- -----------------------------------------------------------------------------
+
+AVG Price =
+AVERAGE('F Listing'[Price])
+
+Median Property Price =
+MEDIAN('F Listing'[Price])
+
+AVG Price/square meter =
+AVERAGEX(
+    'F Listing',
+    DIVIDE('F Listing'[Price], 'F Listing'[Total Area])
+)
+
+Total Listing =
+COUNT('F Listing'[Price])
+
+Total Listing with Main features =
+CALCULATE(
+    COUNTROWS('F Listing'),
+    FILTER(
+        'F Listing',
+        LOOKUPVALUE('D Feature'[Has Garage], 'D Feature'[sk_feature], 'F Listing'[fk_feature]) = "True" ||
+        LOOKUPVALUE('D Feature'[Has Elevator], 'D Feature'[sk_feature], 'F Listing'[fk_feature]) = "True" ||
+        LOOKUPVALUE('D Feature'[Eletric Car Charging], 'D Feature'[sk_feature], 'F Listing'[fk_feature]) = "True" ||
+        LOOKUPVALUE('D Feature'[Has Parking], 'D Feature'[sk_feature], 'F Listing'[fk_feature]) = "Has Parking"
+    )
+)
+
+-- -----------------------------------------------------------------------------
+-- 2. Statistical Analysis (Pearson Correlation: Energy Certificate vs. Price)
+-- -----------------------------------------------------------------------------
+
+Correlation Energy Certificate vs Price =
+VAR AVG_PRICE_BY_ENERGY_CERT =
+    CALCULATE(
+        AVERAGE('F Listing'[Price]),
+        VALUES('D Feature'[Energy Certificate])
+    )
+VAR MEAN_PRICE = 'F Listing'[AVG Price]
+VAR MEAN_RANK =
+    AVERAGEX(
+        'F Listing',
+        SWITCH(
+            TRUE(),
+            RELATED('D Feature'[Energy Certificate]) = "A+", 7,
+            RELATED('D Feature'[Energy Certificate]) = "A",  6,
+            RELATED('D Feature'[Energy Certificate]) = "B",  5,
+            RELATED('D Feature'[Energy Certificate]) = "C",  4,
+            RELATED('D Feature'[Energy Certificate]) = "D",  3,
+            RELATED('D Feature'[Energy Certificate]) = "E",  2,
+            RELATED('D Feature'[Energy Certificate]) = "F",  1,
+            RELATED('D Feature'[Energy Certificate]) = "NC", 0,
+            BLANK()
+        )
+    )
+VAR Cov =
+    AVERAGEX(
+        'F Listing',
+        VAR RankValue =
+            SWITCH(
+                TRUE(),
+                RELATED('D Feature'[Energy Certificate]) = "A+", 7,
+                RELATED('D Feature'[Energy Certificate]) = "A",  6,
+                RELATED('D Feature'[Energy Certificate]) = "B",  5,
+                RELATED('D Feature'[Energy Certificate]) = "C",  4,
+                RELATED('D Feature'[Energy Certificate]) = "D",  3,
+                RELATED('D Feature'[Energy Certificate]) = "E",  2,
+                RELATED('D Feature'[Energy Certificate]) = "F",  1,
+                RELATED('D Feature'[Energy Certificate]) = "NC", 0,
+                BLANK()
+            )
+        RETURN
+            ('F Listing'[Price] - MEAN_PRICE) * (RankValue - MEAN_RANK)
+    )
+VAR Stddev_Price = STDEVX.P('F Listing', 'F Listing'[Price])
+VAR Stddev_Rank =
+    STDEVX.P(
+        'F Listing',
+        SWITCH(
+            TRUE(),
+            RELATED('D Feature'[Energy Certificate]) = "A+", 7,
+            RELATED('D Feature'[Energy Certificate]) = "A",  6,
+            RELATED('D Feature'[Energy Certificate]) = "B",  5,
+            RELATED('D Feature'[Energy Certificate]) = "C",  4,
+            RELATED('D Feature'[Energy Certificate]) = "D",  3,
+            RELATED('D Feature'[Energy Certificate]) = "E",  2,
+            RELATED('D Feature'[Energy Certificate]) = "F",  1,
+            RELATED('D Feature'[Energy Certificate]) = "NC", 0,
+            BLANK()
+        )
+    )
+RETURN
+    DIVIDE(Cov, Stddev_Price * Stddev_Rank, 0)
+
+-- -----------------------------------------------------------------------------
+-- 3. Strategic KPIs & Growth Targets (YoY)
+-- -----------------------------------------------------------------------------
+
+%KPI Price Growth =
+VAR CurrentAvg =
+    CALCULATE(
+        'F Listing'[AVG Price],
+        DATESINPERIOD('D Date'[Date], MAX('D Date'[Date]), -12, MONTH)
+    )
+VAR PreviousAvg =
+    CALCULATE(
+        'F Listing'[AVG Price],
+        DATESINPERIOD('D Date'[Date], MAX('D Date'[Date]) - 365, -12, MONTH)
+    )
+RETURN
+    DIVIDE(CurrentAvg - PreviousAvg, PreviousAvg)
+
+%KPI Target Price Growth =
+0.06
+
+%KPI Square Meter Price Growth =
+VAR AVG_PRICE_PER_SQUARE_METER_PREVIOUS_YEAR =
+    CALCULATE(
+        [AVG Price/square meter],
+        DATEADD('D Date'[Date], -1, YEAR)
+    )
+RETURN
+    DIVIDE(
+        [AVG Price/square meter] - AVG_PRICE_PER_SQUARE_METER_PREVIOUS_YEAR,
+        AVG_PRICE_PER_SQUARE_METER_PREVIOUS_YEAR,
+        0
+    )
+
+%KPI Target Square Meter Price Growth =
+0.05
